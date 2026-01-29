@@ -1,0 +1,1 @@
+Remedy the issue of the ingredient list vanishing upon the update of a menu item. The user must know the item ingredients. 

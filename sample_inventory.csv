@@ -1,0 +1,9 @@
+ID,Name,Price,Quantity,Unit_Of_Measure,Category
+1,"Flour",2.50,50,KILOGRAMS,"Flour & Grains"
+2,"Sugar",1.75,25,KILOGRAMS,"Sweeteners"
+3,"Eggs",3.00,100,UNITS,"Dairy"
+4,"Butter",4.50,10,KILOGRAMS,"Fats & Oils"
+5,"Vanilla Extract",8.99,5,LITERS,"Spices & Seasonings"
+6,"Baking Powder",3.25,8,KILOGRAMS,"General"
+7,"Salt",1.50,20,KILOGRAMS,"Spices & Seasonings"
+8,"Milk",2.25,15,LITERS,"Dairy"
