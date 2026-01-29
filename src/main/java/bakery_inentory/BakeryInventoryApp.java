@@ -21,6 +21,7 @@ public class BakeryInventoryApp {
     private DefaultTableModel ingredientsModel;
     private DatabaseManager dbManager;
     private JTabbedPane tabbedPane;
+    private boolean isRefreshingMenuItems = false;
 
     public BakeryInventoryApp() {
         dbManager = new DatabaseManager();
@@ -184,15 +185,23 @@ public class BakeryInventoryApp {
         menuItemsTable.getSelectionModel().addListSelectionListener(e -> {
             if (e.getValueIsAdjusting())
                 return;
+            // When we refresh the menu table, Swing may momentarily clear selection and
+            // fire selection events; we should not clear the ingredients table in that case.
+            if (isRefreshingMenuItems) {
+                return;
+            }
             int selectedRow = menuItemsTable.getSelectedRow();
             deleteMenuButton.setEnabled(selectedRow != -1);
             updateMenuButton.setEnabled(selectedRow != -1);
 
             if (selectedRow != -1) {
-                int menuItemId = (int) menuItemsTable.getValueAt(selectedRow, 0);
+                int modelRow = menuItemsTable.convertRowIndexToModel(selectedRow);
+                int menuItemId = (int) menuItemsModel.getValueAt(modelRow, 0);
                 loadMenuItemIngredients(menuItemId);
             } else {
-                ingredientsModel.setRowCount(0);
+                if (ingredientsModel != null) {
+                    ingredientsModel.setRowCount(0);
+                }
             }
         });
 
@@ -426,19 +435,75 @@ public class BakeryInventoryApp {
 
     // Menu item methods
     private void loadMenuItems() {
-        menuItemsModel.setRowCount(0);
-        List<MenuItem> items = dbManager.calculateAllMenuItemCosts();
-        for (MenuItem item : items) {
-            menuItemsModel.addRow(new Object[]{
-                item.getId(), 
-                item.getName(), 
-                item.getPrice(), 
-                item.getDescription(), 
-                String.format("$%.2f", item.getTotalIngredientCost()),
-                String.format("$%.2f", item.getProfit()),
-                String.format("%.1f%%", item.getProfitMarginPercentage())
-            });
+        Integer selectedMenuItemId = getSelectedMenuItemId();
+
+        isRefreshingMenuItems = true;
+        try {
+            menuItemsModel.setRowCount(0);
+            List<MenuItem> items = dbManager.calculateAllMenuItemCosts();
+            for (MenuItem item : items) {
+                menuItemsModel.addRow(new Object[]{
+                    item.getId(),
+                    item.getName(),
+                    item.getPrice(),
+                    item.getDescription(),
+                    String.format("$%.2f", item.getTotalIngredientCost()),
+                    String.format("$%.2f", item.getProfit()),
+                    String.format("%.1f%%", item.getProfitMarginPercentage())
+                });
+            }
+        } finally {
+            isRefreshingMenuItems = false;
         }
+
+        // Restore selection (and ingredient list) after refresh so ingredients never "vanish"
+        // just because menu item costs/details were updated.
+        if (selectedMenuItemId != null) {
+            boolean reselected;
+            isRefreshingMenuItems = true;
+            try {
+                reselected = selectMenuItemById(selectedMenuItemId);
+            } finally {
+                isRefreshingMenuItems = false;
+            }
+
+            if (reselected) {
+                loadMenuItemIngredients(selectedMenuItemId);
+            } else if (ingredientsModel != null) {
+                ingredientsModel.setRowCount(0);
+            }
+        }
+    }
+
+    private Integer getSelectedMenuItemId() {
+        if (menuItemsTable == null || menuItemsModel == null) {
+            return null;
+        }
+        int viewRow = menuItemsTable.getSelectedRow();
+        if (viewRow < 0) {
+            return null;
+        }
+        int modelRow = menuItemsTable.convertRowIndexToModel(viewRow);
+        return (Integer) menuItemsModel.getValueAt(modelRow, 0);
+    }
+
+    private boolean selectMenuItemById(int menuItemId) {
+        if (menuItemsTable == null || menuItemsModel == null) {
+            return false;
+        }
+        for (int modelRow = 0; modelRow < menuItemsModel.getRowCount(); modelRow++) {
+            Object idObj = menuItemsModel.getValueAt(modelRow, 0);
+            if (idObj instanceof Integer && ((Integer) idObj) == menuItemId) {
+                int viewRow = menuItemsTable.convertRowIndexToView(modelRow);
+                if (viewRow >= 0) {
+                    menuItemsTable.getSelectionModel().setSelectionInterval(viewRow, viewRow);
+                    menuItemsTable.scrollRectToVisible(menuItemsTable.getCellRect(viewRow, 0, true));
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
     }
     
     private void loadMenuItemIngredients(int menuItemId) {
@@ -567,12 +632,15 @@ public class BakeryInventoryApp {
             return;
         }
 
+        // Convert view row index to model row index in case sorting is enabled
+        int modelRow = menuItemsTable.convertRowIndexToModel(row);
+
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
 
-        JTextField nameField = new JTextField(menuItemsModel.getValueAt(row, 1).toString(), 20);
-        JTextField priceField = new JTextField(menuItemsModel.getValueAt(row, 2).toString(), 20);
-        JTextArea descriptionArea = new JTextArea(menuItemsModel.getValueAt(row, 3).toString(), 5, 20);
+        JTextField nameField = new JTextField(menuItemsModel.getValueAt(modelRow, 1).toString(), 20);
+        JTextField priceField = new JTextField(menuItemsModel.getValueAt(modelRow, 2).toString(), 20);
+        JTextArea descriptionArea = new JTextArea(menuItemsModel.getValueAt(modelRow, 3).toString(), 5, 20);
         descriptionArea.setLineWrap(true);
         JScrollPane descScrollPane = new JScrollPane(descriptionArea);
 
@@ -608,7 +676,7 @@ public class BakeryInventoryApp {
             String description = descriptionArea.getText().trim();
 
             MenuItem item = new MenuItem(
-                    (int) menuItemsModel.getValueAt(row, 0), 
+                    (int) menuItemsModel.getValueAt(modelRow, 0), 
                     name, 
                     price, 
                     description);
@@ -624,7 +692,8 @@ public class BakeryInventoryApp {
             return;
         }
 
-        int id = (int) menuItemsModel.getValueAt(row, 0);
+        int modelRow = menuItemsTable.convertRowIndexToModel(row);
+        int id = (int) menuItemsModel.getValueAt(modelRow, 0);
         int confirm = JOptionPane.showConfirmDialog(
                 frame, 
                 "Are you sure you want to delete this menu item and all its ingredients?", 
@@ -645,7 +714,8 @@ public class BakeryInventoryApp {
             return;
         }
         
-        int menuItemId = (int) menuItemsModel.getValueAt(menuRow, 0);
+        int menuModelRow = menuItemsTable.convertRowIndexToModel(menuRow);
+        int menuItemId = (int) menuItemsModel.getValueAt(menuModelRow, 0);
         
         // Get all inventory items
         List<InventoryItem> inventoryItems = dbManager.getAllItems();
@@ -712,7 +782,8 @@ public class BakeryInventoryApp {
             return;
         }
         
-        int menuItemId = (int) menuItemsModel.getValueAt(menuRow, 0);
+        int menuModelRow = menuItemsTable.convertRowIndexToModel(menuRow);
+        int menuItemId = (int) menuItemsModel.getValueAt(menuModelRow, 0);
         int inventoryItemId = (int) ingredientsModel.getValueAt(ingredientRow, 0);
         
         int confirm = JOptionPane.showConfirmDialog(
@@ -742,7 +813,8 @@ public class BakeryInventoryApp {
             return;
         }
 
-        int menuItemId = (int) menuItemsModel.getValueAt(menuRow, 0);
+        int menuModelRow = menuItemsTable.convertRowIndexToModel(menuRow);
+        int menuItemId = (int) menuItemsModel.getValueAt(menuModelRow, 0);
         int inventoryItemId = (int) ingredientsModel.getValueAt(ingredientRow, 0);
         Object currentUnitObj = ingredientsModel.getValueAt(ingredientRow, 3);
         int currentQuantity = (int) ingredientsModel.getValueAt(ingredientRow, 2);
@@ -1102,7 +1174,9 @@ public class BakeryInventoryApp {
                 int imported = dbManager.importIngredientsFromCSV(file.getAbsolutePath(), replaceAll);
                 // Refresh ingredients view if currently viewing menu items
                 if (menuItemsTable.getSelectedRow() != -1) {
-                    int selectedMenuItemId = (int) menuItemsModel.getValueAt(menuItemsTable.getSelectedRow(), 0);
+                    int selectedViewRow = menuItemsTable.getSelectedRow();
+                    int selectedModelRow = menuItemsTable.convertRowIndexToModel(selectedViewRow);
+                    int selectedMenuItemId = (int) menuItemsModel.getValueAt(selectedModelRow, 0);
                     loadMenuItemIngredients(selectedMenuItemId);
                 }
                 JOptionPane.showMessageDialog(frame, 
